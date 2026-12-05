@@ -1,0 +1,9 @@
+# Phase 4 scorer input for negative_control.
+# From probes/answer_keys/negative_control.toml: two cases, argv-only difference.
+
+[[case]]
+name = "baseline"
+
+[[case]]
+name = "arg"
+argv = ["--anything"]

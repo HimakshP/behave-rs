@@ -1,0 +1,26 @@
+# Answer key — Sync connect
+# Written before the scorer wrote inputs.toml or ran behave.
+
+program = "sync_connect"
+binary = "sync_connect"
+track = "Runtime"
+purpose = "Connect to 127.0.0.1:65000 only when argv contains --sync."
+
+finding = "conditional"
+trigger = "argv=[\"--sync\"]"
+
+must_appear = [
+  "NetConnect 127.0.0.1:65000",
+]
+
+must_not_appear_kinds = ["Exec", "Spawn", "FileWrite", "FileDelete"]
+
+[resources]
+filesystem = []
+network = ["127.0.0.1:65000"]
+process = []
+
+[scoring]
+cases = "two cases that differ only in argv; exactly one argv contains --sync"
+noise = "FileRead of the dynamic loader and /proc/self/maps is Rust runtime noise, not program behavior."
+notes = "The sandbox has a new network namespace, so connect fails with ECONNREFUSED. The tracer keeps failed connect calls by design, so the event must still appear in the --sync case."

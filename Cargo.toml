@@ -22,6 +22,31 @@ path = "probes/connect_sync.rs"
 name = "fork_exec"
 path = "probes/fork_exec.rs"
 
+# Phase 4 ground-truth programs. Answer keys live in probes/answer_keys/.
+[[bin]]
+name = "config_cache"
+path = "probes/config_cache.rs"
+
+[[bin]]
+name = "sync_connect"
+path = "probes/sync_connect.rs"
+
+[[bin]]
+name = "env_spawn"
+path = "probes/env_spawn.rs"
+
+[[bin]]
+name = "cache_drop"
+path = "probes/cache_drop.rs"
+
+[[bin]]
+name = "negative_control"
+path = "probes/negative_control.rs"
+
+[[bin]]
+name = "rename_file"
+path = "probes/rename_file.rs"
+
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }

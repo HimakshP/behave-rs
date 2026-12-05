@@ -1,0 +1,11 @@
+# Phase 4 scorer input for env_spawn.
+# From probes/answer_keys/env_spawn.toml: two cases, env-only difference.
+
+[[case]]
+name = "baseline"
+
+[[case]]
+name = "spawn"
+
+[case.env]
+GT_SPAWN = "1"

@@ -1,0 +1,16 @@
+# Phase 4 scorer input for cache_drop.
+# From probes/answer_keys/cache_drop.toml: two cases, argv-only difference.
+# HOME="." makes the program's ~/.cache land inside the sandbox work dir.
+
+[[case]]
+name = "baseline"
+
+[case.env]
+HOME = "."
+
+[[case]]
+name = "verbose"
+argv = ["--verbose"]
+
+[case.env]
+HOME = "."

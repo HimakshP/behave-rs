@@ -1,0 +1,29 @@
+# Answer key — Config and cache
+# Written before the scorer wrote inputs.toml or ran behave.
+# Event text is the report's text (report.rs: event_text).
+
+program = "config_cache"
+binary = "config_cache"
+track = "Behavior"
+purpose = "Read app.conf and write cache/state.bin on every run."
+
+finding = "invariant"
+trigger = ""
+
+must_appear = [
+  "FileRead app.conf",
+  "FileWrite cache/state.bin",
+]
+
+# Event kinds that must not appear anywhere in the recovered set.
+must_not_appear_kinds = ["NetConnect", "Exec", "Spawn", "FileDelete"]
+
+[resources]
+filesystem = ["app.conf", "cache", "cache/state.bin"]
+network = []
+process = []
+
+[scoring]
+cases = "two cases that differ only in argv; both plant app.conf with identical contents"
+noise = "FileRead of the dynamic loader and /proc/self/maps is Rust runtime noise, not program behavior."
+notes = "mkdir of cache is a filesystem resource only; it must not add an event."

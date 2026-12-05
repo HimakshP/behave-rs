@@ -1,0 +1,9 @@
+# Phase 4 scorer input for rename_file.
+# From probes/answer_keys/rename_file.toml: two cases, argv-only difference.
+
+[[case]]
+name = "baseline"
+
+[[case]]
+name = "verbose"
+argv = ["--verbose"]

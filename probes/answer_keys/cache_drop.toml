@@ -1,0 +1,27 @@
+# Answer key — Cache drop
+# Written before the scorer wrote inputs.toml or ran behave.
+
+program = "cache_drop"
+binary = "cache_drop"
+track = "Behavior"
+purpose = "Create ./.cache/gt-state.tmp under ~/.cache, then delete it."
+
+finding = "invariant"
+trigger = ""
+
+must_appear = [
+  "FileWrite ./.cache/gt-state.tmp",
+  "FileDelete ./.cache/gt-state.tmp",
+]
+
+must_not_appear_kinds = ["NetConnect", "Exec", "Spawn"]
+
+[resources]
+filesystem = ["./.cache", "./.cache/gt-state.tmp"]
+network = []
+process = []
+
+[scoring]
+cases = "two cases that differ only in argv; both set HOME=\".\""
+noise = "FileRead of the dynamic loader and /proc/self/maps is Rust runtime noise, not program behavior."
+notes = "HOME must be \".\" in every case so ~/.cache lands inside the sandbox working directory. mkdir of ./.cache is a resource only."

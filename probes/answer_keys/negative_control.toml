@@ -1,0 +1,25 @@
+# Answer key — Negative control
+# Written before the scorer wrote inputs.toml or ran behave.
+
+program = "negative_control"
+binary = "negative_control"
+track = "Runtime"
+purpose = "Exit without performing any behavior in the vocabulary."
+
+finding = "none"
+trigger = ""
+
+must_appear = []
+
+# No program behavior at all. FileRead is allowed only as loader/runtime noise.
+must_not_appear_kinds = ["FileWrite", "FileDelete", "NetConnect", "Exec", "Spawn"]
+
+[resources]
+filesystem = []
+network = []
+process = []
+
+[scoring]
+cases = "two cases that differ only in argv"
+noise = "FileRead of the dynamic loader and /proc/self/maps is Rust runtime noise. For a dynamically linked binary, a zero-event trace is not attainable."
+notes = "The key is empty, so precision is 0 by definition if any event is recovered. The expected result is loader-only FileReads and no behavior events."

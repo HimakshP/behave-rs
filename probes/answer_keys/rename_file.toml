@@ -1,0 +1,28 @@
+# Answer key — Rename
+# Written before the scorer wrote inputs.toml or ran behave.
+
+program = "rename_file"
+binary = "rename_file"
+track = "Behavior"
+purpose = "Write old.txt, then rename it to new.txt."
+
+finding = "invariant"
+trigger = ""
+
+must_appear = [
+  "FileWrite old.txt",
+  "FileDelete old.txt",
+  "FileWrite new.txt",
+]
+
+must_not_appear_kinds = ["NetConnect", "Exec", "Spawn"]
+
+[resources]
+filesystem = ["old.txt", "new.txt"]
+network = []
+process = []
+
+[scoring]
+cases = "two cases that differ only in argv"
+noise = "FileRead of the dynamic loader and /proc/self/maps is Rust runtime noise, not program behavior."
+notes = "The vocabulary has no rename event: the map emits FileDelete of the old path, then FileWrite of the new path. The setup write of old.txt is also a program event."

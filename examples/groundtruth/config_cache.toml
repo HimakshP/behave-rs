@@ -1,0 +1,18 @@
+# Phase 4 scorer input for config_cache.
+# From probes/answer_keys/config_cache.toml: two cases, argv-only difference.
+# The tool clears the environment; no env is needed.
+
+[[case]]
+name = "baseline"
+
+[[case.files]]
+path = "app.conf"
+contents = "mode = \"cache\"\n"
+
+[[case]]
+name = "verbose"
+argv = ["--verbose"]
+
+[[case.files]]
+path = "app.conf"
+contents = "mode = \"cache\"\n"

@@ -1,0 +1,27 @@
+# Answer key — Env spawn
+# Written before the scorer wrote inputs.toml or ran behave.
+
+program = "env_spawn"
+binary = "env_spawn"
+track = "Runtime"
+purpose = "Spawn /bin/sh -c true only when env GT_SPAWN is set."
+
+finding = "conditional"
+trigger = "env GT_SPAWN=1"
+
+must_appear = [
+  "Spawn",
+  "Exec /bin/sh",
+]
+
+must_not_appear_kinds = ["NetConnect", "FileWrite", "FileDelete"]
+
+[resources]
+filesystem = []
+network = []
+process = ["spawn", "/bin/sh"]
+
+[scoring]
+cases = "two cases that differ only in env; exactly one sets GT_SPAWN=1"
+noise = "FileRead of the dynamic loader, /proc/self/maps, and the /bin/sh loader is runtime noise, not program behavior."
+notes = "Both Spawn and Exec are separate findings with the same env trigger. A failed spawn would be a miss."
