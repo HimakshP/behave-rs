@@ -12,8 +12,9 @@ use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use nix::errno::Errno;
@@ -46,31 +47,53 @@ const OPTIONS: Options = Options::PTRACE_O_TRACESYSGOOD
     .union(Options::PTRACE_O_TRACEEXEC)
     .union(Options::PTRACE_O_EXITKILL);
 
+/// Default per-case timeout. Zero disables it.
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+
 pub fn trace_case(binary: &Path, case: &InputCase) -> Result<Trace> {
+    trace_case_with_timeout(binary, case, DEFAULT_TIMEOUT)
+}
+
+pub fn trace_case_with_timeout(
+    binary: &Path,
+    case: &InputCase,
+    timeout: Duration,
+) -> Result<Trace> {
     let binary = binary
         .canonicalize()
         .with_context(|| format!("target {}", binary.display()))?;
-    let backend = select_backend(bwrap_runs());
+    let backend = select_backend(bwrap_works());
     let work = temp_dir()?;
     let _cleanup = Cleanup(work.clone());
     for file in &case.files {
         plant(&work, file.path.as_str(), file.contents.as_bytes())?;
     }
-    let (root, syscalls) = spawn_and_trace(&binary, case, &work, backend)?;
+    let (root, syscalls) = spawn_and_trace(&binary, case, &work, backend, timeout)?;
     Ok(Trace {
         root_pid: root,
         syscalls,
     })
 }
 
-fn bwrap_runs() -> bool {
-    Command::new("bwrap")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+fn bwrap_works() -> bool {
+    static BWRAP_WORKS: OnceLock<bool> = OnceLock::new();
+    *BWRAP_WORKS.get_or_init(|| {
+        Command::new("bwrap")
+            .args([
+                "--unshare-net",
+                "--die-with-parent",
+                "--ro-bind",
+                "/",
+                "/",
+                "--",
+                "/bin/true",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    })
 }
 
 fn temp_dir() -> Result<PathBuf> {
@@ -120,6 +143,7 @@ fn spawn_and_trace(
     case: &InputCase,
     work: &Path,
     backend: SandboxBackend,
+    timeout: Duration,
 ) -> Result<(i32, Vec<RawSyscall>)> {
     let wrapper_name = match backend {
         SandboxBackend::Bwrap => "bwrap",
@@ -158,8 +182,19 @@ fn spawn_and_trace(
             if null_fd >= 0 {
                 unsafe { libc::close(null_fd) };
             }
-            let syscalls = follow(child, binary, stdin_write, case.stdin.as_deref())?;
-            Ok((child.as_raw(), syscalls))
+            // Feed stdin from a thread. Writing it inline while the tracee is
+            // stopped fills the pipe buffer and blocks before it can resume.
+            let writer = case.stdin.clone().map(|text| {
+                thread::spawn(move || {
+                    let _ = write_fd(stdin_write, text.as_bytes());
+                    unsafe { libc::close(stdin_write) };
+                })
+            });
+            let result = follow(child, binary, timeout);
+            if let Some(handle) = writer {
+                let _ = handle.join();
+            }
+            Ok((child.as_raw(), result?))
         }
     }
 }
@@ -213,31 +248,40 @@ fn run_child(
     unsafe { libc::_exit(127) }
 }
 
-fn follow(
-    root: Pid,
-    target: &Path,
-    stdin_write: i32,
-    stdin: Option<&str>,
-) -> Result<Vec<RawSyscall>> {
+fn follow(root: Pid, target: &Path, timeout: Duration) -> Result<Vec<RawSyscall>> {
     let mut alive = HashSet::from([root.as_raw()]);
     let mut recording = HashSet::new();
     let mut expecting_exit: HashMap<i32, bool> = HashMap::new();
     let mut pending_exec: HashMap<i32, RawSyscall> = HashMap::new();
     let mut syscalls = Vec::new();
-    let mut stdin_pending = stdin_write >= 0;
     let mut steps = 0u32;
+    let deadline = (!timeout.is_zero()).then(|| Instant::now() + timeout);
+    let mut timed_out = false;
+    let mut grace_deadline = None::<Instant>;
 
     loop {
         if alive.is_empty() {
             break;
         }
-        steps += 1;
-        if steps > MAX_STOPS {
-            bail!("trace exceeded {MAX_STOPS} stops");
+        let now = Instant::now();
+        if grace_deadline.is_some_and(|limit| now >= limit) {
+            break;
+        }
+        if grace_deadline.is_none() && deadline.is_some_and(|limit| now >= limit) {
+            timed_out = true;
+            grace_deadline = Some(now + Duration::from_secs(2));
+            kill_tracees(&alive);
         }
         let Some(status) = wait_traced(&alive)? else {
             break;
         };
+        if matches!(&status, WaitStatus::StillAlive) {
+            continue;
+        }
+        steps += 1;
+        if steps > MAX_STOPS {
+            bail!("trace exceeded {MAX_STOPS} stops");
+        }
         match status {
             WaitStatus::Exited(pid, _) | WaitStatus::Signaled(pid, _, _) => {
                 let id = pid.as_raw();
@@ -263,13 +307,6 @@ fn follow(
             WaitStatus::Stopped(pid, sig) => {
                 alive.insert(pid.as_raw());
                 let _ = ptrace::setoptions(pid, OPTIONS);
-                if stdin_pending && pid == root && sig == Signal::SIGSTOP {
-                    if let Some(text) = stdin {
-                        write_fd(stdin_write, text.as_bytes())?;
-                    }
-                    unsafe { libc::close(stdin_write) };
-                    stdin_pending = false;
-                }
                 let deliver = if sig == Signal::SIGSTOP || sig == Signal::SIGTRAP {
                     None
                 } else {
@@ -280,10 +317,17 @@ fn follow(
             _ => {}
         }
     }
-    if stdin_pending {
-        unsafe { libc::close(stdin_write) };
+    if timed_out {
+        bail!("trace timed out after {}s", timeout.as_secs());
     }
     Ok(syscalls)
+}
+
+/// SIGKILL every tracee still alive after the deadline.
+fn kill_tracees(alive: &HashSet<i32>) {
+    for pid in alive {
+        unsafe { libc::kill(*pid, libc::SIGKILL) };
+    }
 }
 
 /// Wait for a stop or exit of a pid this trace owns.
@@ -295,6 +339,7 @@ fn wait_traced(alive: &HashSet<i32>) -> Result<Option<WaitStatus>> {
     if alive.is_empty() {
         return Ok(None);
     }
+    let poll_deadline = Instant::now() + Duration::from_millis(20);
     loop {
         let mut running = false;
         for id in alive.iter().copied().collect::<Vec<_>>() {
@@ -308,6 +353,10 @@ fn wait_traced(alive: &HashSet<i32>) -> Result<Option<WaitStatus>> {
         }
         if !running {
             return Ok(None);
+        }
+        // Return to the caller periodically so it can enforce the deadline.
+        if Instant::now() >= poll_deadline {
+            return Ok(Some(WaitStatus::StillAlive));
         }
         thread::sleep(Duration::from_micros(200));
     }
@@ -440,7 +489,7 @@ fn wrapper_argv(
             "bwrap".to_string(),
             "--unshare-net".to_string(),
             "--die-with-parent".to_string(),
-            "--bind".to_string(),
+            "--ro-bind".to_string(),
             "/".to_string(),
             "/".to_string(),
             "--bind".to_string(),
@@ -805,6 +854,27 @@ fn read_sockaddr(mem: &dyn TraceMem, addr: u64, len: u64) -> Option<String> {
 mod tests {
     use super::*;
     use crate::tracer::CLONE_FILES;
+
+    #[test]
+    fn bwrap_mounts_the_host_read_only() {
+        let case = InputCase {
+            name: "mounts".into(),
+            argv: vec![],
+            env: Default::default(),
+            stdin: None,
+            files: vec![],
+        };
+        let argv = wrapper_argv(
+            SandboxBackend::Bwrap,
+            Path::new("/work"),
+            Path::new("/bin/true"),
+            &case,
+        );
+        let has = |a: &str, b: &str| argv.windows(2).any(|pair| pair[0] == a && pair[1] == b);
+        assert!(has("--ro-bind", "/"), "argv: {argv:?}");
+        assert!(!has("--bind", "/"), "argv: {argv:?}");
+        assert!(has("--bind", "/work"), "argv: {argv:?}");
+    }
 
     fn mem_with(base: u64, data: &[u8]) -> MapMem {
         MapMem {

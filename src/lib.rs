@@ -22,13 +22,14 @@ pub use inputs::{InputCase, InputFile, Inputs};
 pub use model::{Capability, EventEdge, EventGraph, Profile, profile_from_trace};
 pub use report::{Report, ReportPaths, RunProfile, report_paths, write_report};
 pub use sandbox::{SandboxBackend, SandboxPlan, select_backend};
-pub use trace_run::trace_case;
+pub use trace_run::{DEFAULT_TIMEOUT, trace_case, trace_case_with_timeout};
 pub use tracer::{
     AT_FDCWD, CLONE_FILES, RawSyscall, SyscallDetail, SyscallKind, Trace, format_ipv4, format_ipv6,
     format_unix, shares_files, syscall_kind,
 };
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
@@ -39,6 +40,7 @@ pub struct RunRequest {
     pub inputs: PathBuf,
     pub out_dir: PathBuf,
     pub dot: bool,
+    pub timeout: Duration,
 }
 
 impl From<Cli> for RunRequest {
@@ -48,6 +50,7 @@ impl From<Cli> for RunRequest {
             inputs: cli.inputs,
             out_dir: cli.out_dir,
             dot: cli.dot,
+            timeout: Duration::from_secs(cli.timeout),
         }
     }
 }
@@ -65,7 +68,7 @@ pub fn run(request: RunRequest) -> Result<Report> {
     let mut runs = Vec::with_capacity(inputs.case.len());
     let mut behaviors = Vec::with_capacity(inputs.case.len());
     for case in &inputs.case {
-        let trace = trace_case(&request.binary, case)
+        let trace = trace_case_with_timeout(&request.binary, case, request.timeout)
             .with_context(|| format!("trace case {}", case.name))?;
         runs.push(report::RunProfile {
             case_name: case.name.clone(),
