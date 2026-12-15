@@ -29,4 +29,8 @@ pub struct Cli {
     /// Also write a Graphviz DOT file of the event graph.
     #[arg(long)]
     pub dot: bool,
+
+    /// Per-case timeout in seconds. 0 disables the timeout.
+    #[arg(long, default_value_t = 60)]
+    pub timeout: u64,
 }

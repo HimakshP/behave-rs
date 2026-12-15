@@ -22,6 +22,14 @@ path = "probes/connect_sync.rs"
 name = "fork_exec"
 path = "probes/fork_exec.rs"
 
+[[bin]]
+name = "stdin_sink"
+path = "probes/stdin_sink.rs"
+
+[[bin]]
+name = "sleeper"
+path = "probes/sleeper.rs"
+
 # Phase 4 ground-truth programs. Answer keys live in probes/answer_keys/.
 [[bin]]
 name = "config_cache"

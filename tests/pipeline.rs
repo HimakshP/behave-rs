@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use behavioral_re::{Event, Finding, Report, RunRequest, run};
 
@@ -50,6 +50,7 @@ contents = "hi"
         inputs,
         out_dir: dir.join("out"),
         dot: false,
+        timeout: Duration::from_secs(60),
     })
     .unwrap();
     let read = PathBuf::from("in.txt");
@@ -97,6 +98,7 @@ argv = ["--sync"]
         inputs,
         out_dir: dir.join("out"),
         dot: false,
+        timeout: Duration::from_secs(60),
     })
     .unwrap();
     let connect = report.findings.iter().find(|finding| {
@@ -132,6 +134,7 @@ name = "run"
         inputs,
         out_dir: dir.join("out"),
         dot: true,
+        timeout: Duration::from_secs(60),
     })
     .unwrap();
     assert!(
@@ -179,5 +182,59 @@ contents = "hi"
     assert!(status.success());
     let markdown = std::fs::read_to_string(out.join("report.md")).unwrap();
     assert!(markdown.contains("FileRead in.txt"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths).find_map(|dir| {
+        let candidate = dir.join(name);
+        candidate.is_file().then_some(candidate)
+    })
+}
+
+#[test]
+fn behave_falls_back_to_unshare_when_bwrap_cannot_sandbox() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Some(unshare) = find_on_path("unshare") else {
+        return; // no fallback backend on this host
+    };
+    let dir = out_dir("fallback");
+    let fakebin = dir.join("bin");
+    std::fs::create_dir_all(&fakebin).unwrap();
+    let bwrap = fakebin.join("bwrap");
+    std::fs::write(
+        &bwrap,
+        "#!/bin/sh\n[ \"$1\" = \"--version\" ] && exit 0\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bwrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(&unshare, fakebin.join("unshare")).unwrap();
+
+    let inputs = write_inputs(
+        &dir,
+        r#"
+[[case]]
+name = "file"
+
+[[case.files]]
+path = "in.txt"
+contents = "hi"
+"#,
+    );
+    let out = dir.join("out");
+    let status = Command::new(env!("CARGO_BIN_EXE_behave"))
+        .env("PATH", &fakebin)
+        .arg(env!("CARGO_BIN_EXE_file_rw"))
+        .arg("--inputs")
+        .arg(&inputs)
+        .arg("--out-dir")
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let markdown = std::fs::read_to_string(out.join("report.md")).unwrap();
+    assert!(markdown.contains("FileRead in.txt"), "report: {markdown}");
     let _ = std::fs::remove_dir_all(&dir);
 }
